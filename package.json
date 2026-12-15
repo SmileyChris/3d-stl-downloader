@@ -1,0 +1,13 @@
+{
+  "name": "3d-stl-downloader",
+  "private": true,
+  "description": "Build tooling only; the extension itself has no runtime dependencies.",
+  "scripts": {
+    "build:glb": "esbuild src/glb-entry.js --bundle --minify --format=iife --global-name=__tripoGlbModule --footer:js=\"window.__tripoGlb=__tripoGlbModule;\" --outfile=extension/glb.js",
+    "test": "node --test test/stl.test.js test/glb.test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "three": "0.178.0"
+  }
+}

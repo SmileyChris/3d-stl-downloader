@@ -10,7 +10,9 @@ name=3d-stl-downloader-$v
 
 [ -z "$(git status --porcelain)" ] || { echo "Commit your changes first." >&2; exit 1; }
 
-node --test test/stl.test.js
+npm run build:glb
+[ -z "$(git status --porcelain)" ] || { echo "extension/glb.js is out of date; commit the rebuild." >&2; exit 1; }
+npm test
 npx web-ext lint
 
 # AMO won't re-sign a version, so reuse an existing signed build.

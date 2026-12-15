@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "3D STL Downloader",
-  "version": "0.2.2",
-  "description": "Exports the model shown in the Tripo3D or Meshy three.js preview as a binary STL.",
+  "version": "0.3.0",
+  "description": "Exports the model shown in the Tripo3D, Meshy or Hi3D three.js preview as a binary STL, or a textured GLB with Ctrl+click.",
   "permissions": [
     "scripting"
   ],
@@ -25,10 +25,15 @@
       "matches": [
         "https://studio.tripo3d.ai/*",
         "https://www.meshy.ai/*",
-        "https://meshy.ai/*"
+        "https://meshy.ai/*",
+        "https://www.hitem3d.ai/*",
+        "https://hitem3d.ai/*",
+        "https://www.hi3d.ai/*",
+        "https://hi3d.ai/*"
       ],
       "js": [
         "stl.js",
+        "glb.js",
         "hook.js"
       ],
       "run_at": "document_start",
@@ -38,7 +43,11 @@
   "host_permissions": [
     "https://studio.tripo3d.ai/*",
     "https://www.meshy.ai/*",
-    "https://meshy.ai/*"
+    "https://meshy.ai/*",
+    "https://www.hitem3d.ai/*",
+    "https://hitem3d.ai/*",
+    "https://www.hi3d.ai/*",
+    "https://hi3d.ai/*"
   ],
   "browser_specific_settings": {
     "gecko": {
