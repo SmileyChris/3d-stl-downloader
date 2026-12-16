@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "3D STL Downloader",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Exports the model shown in the Tripo3D, Meshy or Hi3D three.js preview as a binary STL, or a textured GLB with Ctrl+click.",
   "permissions": [
     "scripting"

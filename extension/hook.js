@@ -22,31 +22,10 @@
     byRenderer.set(renderer, performance.now());
   }
 
-  // The renderer calls onBeforeRender(renderer, scene, ...) on every object it
-  // actually draws, however the app drives it, so patch the shared prototype.
-  let drawPatched = false;
-  function patchDrawHook(scene) {
-    if (drawPatched) return;
-    let proto = Object.getPrototypeOf(scene);
-    while (proto && !Object.prototype.hasOwnProperty.call(proto, 'onBeforeRender')) {
-      proto = Object.getPrototypeOf(proto);
-    }
-    if (!proto || typeof proto.onBeforeRender !== 'function') return;
-    drawPatched = true;
-    const original = proto.onBeforeRender;
-    proto.onBeforeRender = function (renderer, drawnScene, ...rest) {
-      if (drawnScene && drawnScene.isScene) noteDraw(drawnScene, renderer);
-      return original.call(this, renderer, drawnScene, ...rest);
-    };
-  }
-
   window.__THREE_DEVTOOLS__.addEventListener('observe', (event) => {
     const object = event.detail;
     if (!object) return;
-    if (object.isScene) {
-      sceneRefs.push(new WeakRef(object));
-      patchDrawHook(object);
-    }
+    if (object.isScene) sceneRefs.push(new WeakRef(object));
     if (object.isWebGLRenderer && typeof object.render === 'function' && !object.__stlWrapped) {
       object.__stlWrapped = true;
       const render = object.render;
@@ -69,31 +48,40 @@
       r.top < window.innerHeight && r.left < window.innerWidth;
   }
 
-  // The scene showing the current model: among scenes holding a real model
-  // (largest mesh at least 20% of the biggest anywhere, which drops view cubes
-  // and gizmos), the one a renderer with a visible canvas drew most recently.
-  // Other renderers (thumbnails, caching) also draw every model, so a plain
-  // "drawn most recently" isn't enough. Without that info, every scene.
+  // Each model's viewer also draws a gizmo scene (a few hundred triangles);
+  // anything smaller than this isn't a model. A fixed floor, not a share of the
+  // biggest: cached models differ in size by 6x or more.
+  const MIN_MODEL_TRIANGLES = 1000;
+
+  // The scene showing the current model: the model a renderer with a visible
+  // canvas drew most recently (each cached model keeps its own renderer, and
+  // only the current one's canvas is on the page). Failing that, the model
+  // drawn most recently anywhere; with no draw info at all, every scene.
   let sceneInfo = '';
   function currentScenes() {
     const scenes = liveScenes();
     const now = performance.now();
     const sized = scenes.map((scene) => {
       const found = collectMeshes([scene]);
+      let drawnAt = -1;
       let shownAt = -1;
       for (const [renderer, time] of drawLog.get(scene) || []) {
+        drawnAt = Math.max(drawnAt, time);
         if (time > shownAt && onScreen(renderer.domElement)) shownAt = time;
       }
-      return { scene, found, shownAt, size: Math.max(0, ...found.map((m) => triangleCount(m.geometry))) };
+      const size = Math.max(0, ...found.map((m) => triangleCount(m.geometry)));
+      return { scene, size, drawnAt, shownAt };
     });
     sceneInfo = 'per scene: largest mesh triangles @ ms since a visible canvas drew it: ' +
       sized.map((e) => e.size + '@' + (e.shownAt < 0 ? 'never' : Math.round(now - e.shownAt))).join(' / ');
-    const biggest = Math.max(0, ...sized.map((entry) => entry.size));
-    const real = sized.filter((entry) => entry.found.length && entry.size >= biggest * 0.2 && entry.shownAt >= 0);
-    if (!real.length) return scenes;
-    real.sort((a, b) => a.shownAt - b.shownAt);
-    return [real[real.length - 1].scene];
+    const models = sized.filter((entry) => entry.size >= MIN_MODEL_TRIANGLES);
+    for (const key of ['shownAt', 'drawnAt']) {
+      const seen = models.filter((entry) => entry[key] >= 0).sort((a, b) => a[key] - b[key]);
+      if (seen.length) return [seen[seen.length - 1].scene];
+    }
+    return scenes;
   }
+
 
   // Meshy's workspace URL never names the model, but selecting one makes the
   // app XHR its task JSON (then the parent's, for unnamed texture/remesh
@@ -129,15 +117,59 @@
     return '';
   }
 
-  function fileName(extension) {
-    const slug = meshyName() || location.pathname.split('/').filter(Boolean).pop() || 'model';
-    return slug.replace(/[^a-z0-9-_]+/gi, '-').replace(/^-|-$/g, '').slice(0, 80) + '.' + extension;
+  // Hi3D titles every model, but the workspace URL doesn't say which is shown.
+  // Its history and record responses give each one's face count, which equals
+  // the triangle count of the preview mesh, so remember title by face count.
+  // Again, only responses the app fetches itself are read.
+  const HI3D_RECORDS = /\/aigc\/api\/generate\/user\/(list|record)-pre-sign/;
+  const hi3dTitles = new Map();
+
+  function rememberTitles(body) {
+    const data = body && body.data;
+    for (const record of (data && data.dataList) || (data ? [data] : [])) {
+      const title = record && record.seoMetadataDto && record.seoMetadataDto.title;
+      if (title && record.numFaces) hi3dTitles.set(Number(record.numFaces), title);
+    }
   }
 
-  function save(data, type, extension) {
+  if (/(^|\.)(hi3d|hitem3d)\.ai$/.test(location.hostname)) {
+    const open = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+      if (HI3D_RECORDS.test(String(url))) {
+        this.addEventListener('load', () => {
+          try {
+            rememberTitles(this.responseType === 'json' ? this.response : JSON.parse(this.responseText));
+          } catch (error) {
+            // not JSON; ignore
+          }
+        });
+      }
+      return open.call(this, method, url, ...rest);
+    };
+
+    const originalFetch = window.fetch;
+    window.fetch = function (input, ...rest) {
+      const request = originalFetch.call(this, input, ...rest);
+      if (HI3D_RECORDS.test(String((input && input.url) || input))) {
+        request.then((response) => response.clone().json()).then(rememberTitles).catch(() => {});
+      }
+      return request;
+    };
+  }
+
+  const toSlug = (text) =>
+    text.replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-|-$/g, '').slice(0, 80);
+
+  function fileName(extension, triangles) {
+    const name = meshyName() || hi3dTitles.get(triangles) ||
+      location.pathname.split('/').filter(Boolean).pop() || 'model';
+    return (toSlug(name) || 'model') + '.' + extension;
+  }
+
+  function save(data, type, extension, triangles) {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([data], { type }));
-    link.download = fileName(extension);
+    link.download = fileName(extension, triangles);
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
   }
@@ -149,13 +181,14 @@
     for (const mesh of meshes) {
       if (typeof mesh.updateWorldMatrix === 'function') mesh.updateWorldMatrix(true, false);
     }
+    const triangles = meshes.reduce((sum, mesh) => sum + triangleCount(mesh.geometry), 0);
     if (format === 'glb') {
       if (!window.__tripoGlb) throw new Error('GLB exporter not loaded — reload extension');
-      save(await window.__tripoGlb.meshesToGlb(meshes), 'model/gltf-binary', 'glb');
+      save(await window.__tripoGlb.meshesToGlb(meshes), 'model/gltf-binary', 'glb', triangles);
     } else {
-      save(meshesToStl(meshes), 'model/stl', 'stl');
+      save(meshesToStl(meshes), 'model/stl', 'stl', triangles);
     }
-    return meshes.reduce((sum, mesh) => sum + triangleCount(mesh.geometry), 0);
+    return triangles;
   }
 
   // The page's own Export/Download button (Tripo, Meshy, Hi3D); text match is the fallback if the key changes.

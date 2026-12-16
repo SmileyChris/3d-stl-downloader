@@ -25,7 +25,7 @@ When the model has a texture or vertex colours, a **GLB** button appears next to
 
 A toast shows the triangle count when the file is saved.
 
-File names: Meshy uses the model's name (falling back to the parent model's name for unnamed texture/remesh versions); otherwise the last segment of the page URL.
+File names: Meshy uses the model's name (falling back to the parent model's name for unnamed texture/remesh versions), Hi3D uses the model's title (matched to the preview by face count); otherwise the last segment of the page URL.
 
 ## How it works
 
